@@ -57,7 +57,7 @@ class SyncController
         );
 
         $talhoes = Database::todos(
-            "SELECT t.id, t.nome, t.propriedade_id, t.cultura_id, cu.nome AS cultura, p.cliente_id
+            "SELECT t.id, t.nome, t.propriedade_id, t.cultura_id, t.area_ha, t.area_gps, t.cultivar, t.safra, cu.nome AS cultura, p.cliente_id
                FROM talhoes t
                JOIN propriedades p ON p.id = t.propriedade_id
                JOIN clientes c ON c.id = p.cliente_id
@@ -87,6 +87,10 @@ class SyncController
                 'propriedade_id' => (int) $t['propriedade_id'],
                 'cultura_id' => $t['cultura_id'] !== null ? (int) $t['cultura_id'] : null,
                 'cultura' => $t['cultura'],
+                'area_ha' => (float) $t['area_ha'], // v52: atividade de campo sem sinal
+                'area_max' => \App\Services\AtividadeCampoService::areaMaxima($t),
+                'cultivar' => $t['cultivar'],
+                'safra' => $t['safra'],
             ];
         }
 
@@ -121,6 +125,7 @@ class SyncController
             'culturas' => $culturas,
             'modelos' => $modelos,
             'plantios' => $plantios ?: new \stdClass(),
+            'atividades' => \App\Services\AtividadeCampoService::daCarteira($filtro, $params) ?: new \stdClass(),
             'fenologia' => $fenologia ?: new \stdClass(),
         ]);
     }

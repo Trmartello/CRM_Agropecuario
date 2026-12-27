@@ -158,6 +158,11 @@ $router->registrar('dashboard', DashboardController::class, 'index');
 $router->registrar('plantios/salvar', \App\Controllers\PlantiosController::class, 'salvar');
 $router->registrar('plantios/encerrar', \App\Controllers\PlantiosController::class, 'encerrar');
 
+// Atividades de campo por talhão (v52)
+$router->registrar('atividades/listar', \App\Controllers\AtividadesController::class, 'listar');
+$router->registrar('atividades/salvar', \App\Controllers\AtividadesController::class, 'salvar');
+$router->registrar('atividades/excluir', \App\Controllers\AtividadesController::class, 'excluir');
+
 // Relatórios (Fase 6B — fechamento de safra)
 $router->registrar('relatorios/safra', \App\Controllers\RelatoriosController::class, 'safra');
 

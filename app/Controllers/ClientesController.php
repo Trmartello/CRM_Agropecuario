@@ -50,7 +50,13 @@ class ClientesController
         // v40: finalidades ativas para os modais de talhão/plantio/"plantar a área toda"
         $finalidades = Database::todos('SELECT id, nome FROM finalidades WHERE ativo = 1 ORDER BY ordem, nome');
 
-        render('clientes', compact('clientes', 'filiais', 'responsaveis', 'culturas', 'finalidades', 'busca', 'segmentoFiltro') + ['titulo' => 'Clientes']);
+        // v52: sugestões de produto na atividade de campo (vão na página para valer sem sinal; sem preço)
+        $produtosCampo = Database::todos(
+            "SELECT p.nome, f.nome AS familia FROM produtos p JOIN familias_produto f ON f.id = p.familia_id
+              WHERE p.ativo = 1 AND f.nome NOT IN ('Rações','Sementes') ORDER BY p.nome LIMIT 3000"
+        );
+
+        render('clientes', compact('clientes', 'filiais', 'responsaveis', 'culturas', 'finalidades', 'produtosCampo', 'busca', 'segmentoFiltro') + ['titulo' => 'Clientes']);
     }
 
     /** Dados de um cliente para preencher o modal de edição (AJAX). */
@@ -225,6 +231,8 @@ class ClientesController
             $colheitas[(int) $co['talhao_id']] ??= $co;
         }
 
+        $atividadesResumo = \App\Services\AtividadeCampoService::resumoPorCliente($id); // v52
+
         $contatos = Database::todos('SELECT * FROM cliente_contatos WHERE cliente_id = ? ORDER BY nome', [$id]);
         $painel = ComercialService::painelCliente($id);
         $historicoCompras = ComercialService::historicoCompras($id);
@@ -269,7 +277,7 @@ class ClientesController
         render_parcial('partials/cliente_ficha', compact(
             'cliente', 'propriedades', 'contatos', 'painel', 'potencial',
             'demandaPlano', 'planos', 'historico', 'historicoCompras', 'culturas', 'documentos',
-            'plantiosAtivos', 'colheitas', 'resumoProdutor', 'finalidades'
+            'plantiosAtivos', 'colheitas', 'resumoProdutor', 'finalidades', 'atividadesResumo'
         ));
     }
 
@@ -1645,11 +1653,13 @@ class ClientesController
         }
         $visitas = (int) Database::valor('SELECT COUNT(*) FROM visitas WHERE talhao_id = ?', [$id]);
         $lavouras = (int) Database::valor('SELECT COUNT(*) FROM lavoura_safra WHERE talhao_id = ?', [$id]);
-        if ($visitas > 0 || $lavouras > 0) {
+        $atividades = \App\Services\AtividadeCampoService::contar($id);
+        if ($visitas > 0 || $lavouras > 0 || $atividades > 0) {
             $partes = [];
             if ($visitas > 0) { $partes[] = "{$visitas} visita(s)"; }
             if ($lavouras > 0) { $partes[] = "{$lavouras} lavoura(s) de custo"; }
-            json_erro('Este talhão tem histórico (' . implode(' e ', $partes) . ') e não pode ser excluído. Edite o nome, a cultura ou o desenho em vez de excluir.');
+            if ($atividades > 0) { $partes[] = "{$atividades} atividade(s) de campo"; }
+            json_erro('Este talhão tem histórico (' . implode(', ', $partes) . ') e não pode ser excluído. Edite o nome, a cultura ou o desenho em vez de excluir.');
         }
         Database::executar('DELETE FROM talhoes WHERE id = ?', [$id]); // plantios vão em cascata
         auditar('excluir', 'talhao', $id, (string) $talhao['nome'] . ' · propriedade #' . (int) $talhao['propriedade_id']);
@@ -1712,8 +1722,9 @@ class ClientesController
         if ((int) ($_POST['excluir'] ?? 0) === 1) {
             $visitas = (int) Database::valor('SELECT COUNT(*) FROM visitas WHERE talhao_id = ?', [$id]);
             $lavouras = (int) Database::valor('SELECT COUNT(*) FROM lavoura_safra WHERE talhao_id = ?', [$id]);
-            if ($visitas > 0 || $lavouras > 0) {
-                $aviso = 'O talhão "' . $talhao['nome'] . '" tem histórico (' . ($visitas > 0 ? "{$visitas} visita(s)" : "{$lavouras} lavoura(s) de custo")
+            $atividades = \App\Services\AtividadeCampoService::contar($id);
+            if ($visitas > 0 || $lavouras > 0 || $atividades > 0) {
+                $aviso = 'O talhão "' . $talhao['nome'] . '" tem histórico (' . ($visitas > 0 ? "{$visitas} visita(s)" : ($lavouras > 0 ? "{$lavouras} lavoura(s) de custo" : "{$atividades} atividade(s) de campo"))
                     . ') e foi mantido. A área de plantio foi gravada mesmo assim.';
             } else {
                 Database::executar('DELETE FROM talhoes WHERE id = ?', [$id]); // plantios vão em cascata

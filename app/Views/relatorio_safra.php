@@ -92,9 +92,31 @@ $variacao = ($totalAnterior !== null && $totalAnterior > 0)
   <?php endif; ?>
 </div>
 
-<!-- 2. Assistência técnica -->
+<!-- 2. Atividades de campo -->
 <div class="card mb-3">
-  <div class="card-header"><strong>2. Assistência técnica prestada</strong></div>
+  <div class="card-header"><strong>2. Atividades de campo</strong></div>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead class="table-light"><tr><th style="width:90px">Data</th><th>Talhão</th><th>Atividade</th><th>Produtos e doses</th><th class="text-end">Área (ha)</th></tr></thead>
+      <tbody>
+        <?php if (!$atividades): ?><tr><td colspan="5" class="text-muted text-center py-3">Nenhuma atividade registrada nesta safra.</td></tr><?php endif; ?>
+        <?php foreach ($atividades as $a): ?>
+        <tr>
+          <td><?= data_br($a['data']) ?></td>
+          <td><?= e($a['propriedade']) ?> · <strong><?= e($a['talhao']) ?></strong></td>
+          <td><?= e($a['rotulo']) ?><?= $a['alvo'] ? ' <span class="text-muted small">(' . e($a['alvo']) . ')</span>' : '' ?></td>
+          <td><?= e(\App\Services\AtividadeCampoService::textoProdutos($a['produtos'])) ?: '—' ?></td>
+          <td class="text-end"><?= $a['area_ha'] !== null ? numero($a['area_ha'], 1) : '—' ?></td>
+        </tr>
+        <?php endforeach; ?>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- 3. Assistência técnica -->
+<div class="card mb-3">
+  <div class="card-header"><strong>3. Assistência técnica prestada</strong></div>
   <div class="card-body pb-2">
     <div class="row g-2 mb-2">
       <div class="col-4 col-md-2"><div class="border rounded p-2 text-center"><div class="fs-4 fw-bold"><?= (int) $visitasResumo['total'] ?></div><div class="small text-muted">visitas</div></div></div>
@@ -150,10 +172,10 @@ $variacao = ($totalAnterior !== null && $totalAnterior > 0)
   <?php endif; ?>
 </div>
 
-<!-- 3. Comercial -->
+<!-- 4. Comercial -->
 <div class="card mb-3">
   <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <strong>3. Comercial da safra</strong>
+    <strong>4. Comercial da safra</strong>
     <span>
       Total comprado: <strong><?= moeda($totalSafra) ?></strong>
       <?php if ($variacao !== null): ?>
@@ -210,7 +232,7 @@ $variacao = ($totalAnterior !== null && $totalAnterior > 0)
 <!-- 4. Reclamações -->
 <?php if ($reclamacoes): ?>
 <div class="card mb-3">
-  <div class="card-header"><strong>4. Reclamações no período</strong></div>
+  <div class="card-header"><strong>5. Reclamações no período</strong></div>
   <div class="table-responsive">
     <table class="table table-sm mb-0">
       <thead class="table-light"><tr><th>Data</th><th>Tipo</th><th>Produto</th><th>Problema</th><th>Situação</th></tr></thead>

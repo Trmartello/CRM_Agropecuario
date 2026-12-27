@@ -1257,6 +1257,48 @@ class Instalador
                  ON DUPLICATE KEY UPDATE valor = '51'"
             );
         }
+        if ($versao < 52) {
+            // Atividades de campo por talhão: aplicações/adubações com produto, dose e data
+            // (sem R$ — o custo individual do produtor segue fechado para o campo).
+            Database::executar(
+                "CREATE TABLE IF NOT EXISTS atividades_campo (
+                  id INT AUTO_INCREMENT PRIMARY KEY,
+                  uuid VARCHAR(36) NULL COMMENT 'gerado no formulário: o mesmo envio repetido não duplica',
+                  talhao_id INT NOT NULL,
+                  plantio_id INT NULL COMMENT 'plantio que estava no talhão na data (preenchido pelo servidor)',
+                  safra VARCHAR(9) NULL COMMENT 'AAAA/AAAA, como em plantios.safra',
+                  tipo VARCHAR(30) NOT NULL COMMENT 'AtividadeCampoService::TIPOS',
+                  data_atividade DATE NOT NULL,
+                  area_ha DECIMAL(10,2) NULL,
+                  alvo VARCHAR(160) NULL COMMENT 'praga, doença ou planta daninha',
+                  observacao VARCHAR(1000) NULL,
+                  usuario_id INT NULL,
+                  criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                  UNIQUE KEY uk_atividade_uuid (uuid),
+                  KEY idx_atividade_talhao (talhao_id, data_atividade),
+                  CONSTRAINT fk_atividade_talhao FOREIGN KEY (talhao_id) REFERENCES talhoes(id) ON DELETE CASCADE,
+                  CONSTRAINT fk_atividade_plantio FOREIGN KEY (plantio_id) REFERENCES plantios(id) ON DELETE SET NULL,
+                  CONSTRAINT fk_atividade_usuario FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE SET NULL
+                ) ENGINE=InnoDB"
+            );
+            Database::executar(
+                "CREATE TABLE IF NOT EXISTS atividade_produtos (
+                  id INT AUTO_INCREMENT PRIMARY KEY,
+                  atividade_id INT NOT NULL,
+                  produto_id INT NULL COMMENT 'catálogo, quando o nome confere; senão só o texto',
+                  nome VARCHAR(160) NOT NULL,
+                  dose DECIMAL(10,3) NULL,
+                  unidade VARCHAR(20) NULL,
+                  ordem TINYINT NOT NULL DEFAULT 1,
+                  CONSTRAINT fk_ativ_prod_atividade FOREIGN KEY (atividade_id) REFERENCES atividades_campo(id) ON DELETE CASCADE,
+                  CONSTRAINT fk_ativ_prod_produto FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL
+                ) ENGINE=InnoDB"
+            );
+            Database::executar(
+                "INSERT INTO configuracoes (chave, valor) VALUES ('schema_versao', '52')
+                 ON DUPLICATE KEY UPDATE valor = '52'"
+            );
+        }
     }
 
     /** Apaga cópias idênticas de talhão (mantém a de menor id), poupando as que têm histórico. */

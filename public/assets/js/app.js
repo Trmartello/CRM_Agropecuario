@@ -1237,6 +1237,313 @@ const Plantios = {
   },
 };
 
+/* ==================== ATIVIDADES DE CAMPO (v52) ==================== */
+
+/**
+ * O que foi feito em cada talhão: aplicações, adubações, correção… com produto e dose
+ * (sem R$). Com internet a lista vem do servidor; sem sinal, da carteira salva no
+ * aparelho + o que está na fila de envio. Registrar funciona nos dois casos.
+ */
+const Atividades = {
+  talhao: null,
+  lista: [],
+
+  _data(d) { return d ? String(d).split('-').reverse().join('/') : ''; },
+  _num(v) {
+    const s = String(v ?? '').trim();
+    if (!s) return null;
+    const n = Number(s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s);
+    return Number.isFinite(n) ? n : null;
+  },
+  _br(n, casas = 3) { return Number(n).toLocaleString('pt-BR', { maximumFractionDigits: casas }); },
+  _hoje() { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); },
+  _uuid() { return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'a' + Date.now() + '-' + Math.random().toString(16).slice(2, 12); },
+
+  /** Abre a linha do tempo de um talhão. */
+  async abrir(talhaoId) {
+    if (!talhaoId) return;
+    const modal = document.getElementById('modalAtividades');
+    if (!modal.dataset.pronto) { modal.dataset.pronto = '1'; modal.addEventListener('hidden.bs.modal', () => Atividades._aoFechar()); }
+    // o seletor de talhão só aparece no caminho sem sinal (porProdutor o preenche)
+    const sel = document.getElementById('atividadesTalhao');
+    const naLista = [...sel.options].some(o => Number(o.value) === Number(talhaoId));
+    document.getElementById('atividadesEscolha').classList.toggle('d-none', !naLista);
+    if (naLista) sel.value = String(talhaoId);
+    Atividades._pedido = Number(talhaoId);
+    bootstrap.Modal.getOrCreateInstance(modal).show();
+    const lista = document.getElementById('atividadesLista');
+    lista.innerHTML = '<div class="text-center py-4"><div class="spinner-border text-success"></div></div>';
+    let dados = null, offline = !navigator.onLine;
+    if (!offline) {
+      try {
+        dados = await App.json(`index.php?r=atividades/listar&talhao_id=${Number(talhaoId)}`);
+      } catch (e) {
+        if (!(e instanceof TypeError)) { lista.innerHTML = `<div class="alert alert-danger">${App.escapeHtml(e.message)}</div>`; return; }
+        offline = true;
+      }
+    }
+    if (offline) dados = await Atividades._doSnapshot(talhaoId);
+    if (Atividades._pedido !== Number(talhaoId)) return; // trocou de talhão enquanto carregava
+    if (!dados) {
+      lista.innerHTML = '<div class="alert alert-warning">Sem conexão, e este talhão não está na carteira salva no aparelho.</div>';
+      document.getElementById('btnNovaAtividade').classList.add('d-none');
+      return;
+    }
+    Atividades.talhao = dados.talhao;
+    Atividades.lista = dados.atividades;
+    Atividades._render(offline, await Atividades._naFila(talhaoId));
+  },
+
+  /** Sem sinal: escolhe o talhão do produtor (a ficha completa exige conexão). */
+  async porProdutor(clienteId) {
+    const snap = await Offline.lerSnapshot();
+    const talhoes = ((snap && snap.apoio && snap.apoio[clienteId]) || {}).talhoes || [];
+    if (!talhoes.length) { App.alerta('Este produtor não tem talhões na carteira salva.', 'warning'); return; }
+    const props = {};
+    snap.apoio[clienteId].propriedades.forEach(p => { props[p.id] = p.nome; });
+    document.getElementById('atividadesTalhao').innerHTML = talhoes.map(t =>
+      `<option value="${Number(t.id)}">${App.escapeHtml((props[t.propriedade_id] ? props[t.propriedade_id] + ' · ' : '') + t.nome)}</option>`).join('');
+    Atividades.abrir(talhoes[0].id);
+  },
+
+  async _doSnapshot(talhaoId) {
+    if (typeof Offline === 'undefined') return null;
+    const snap = await Offline.lerSnapshot();
+    if (!snap || !snap.apoio) return null;
+    for (const cid of Object.keys(snap.apoio)) {
+      const t = (snap.apoio[cid].talhoes || []).find(x => Number(x.id) === Number(talhaoId));
+      if (!t) continue;
+      const prop = (snap.apoio[cid].propriedades || []).find(p => p.id === t.propriedade_id);
+      const produtor = (snap.produtores || []).find(p => Number(p.id) === Number(cid));
+      const pl = (snap.plantios || {})[talhaoId];
+      const lista = [...((snap.atividades || {})[talhaoId] || [])];
+      if (pl) lista.push({ id: 0, tipo: 'plantio', rotulo: 'Plantio', icone: 'bi-flower1', data: pl.data_plantio, safra: pl.safra, produtos: [], observacao: pl.cultura + (pl.cultivar ? ' · ' + pl.cultivar : '') });
+      lista.sort((a, b) => String(b.data).localeCompare(String(a.data)));
+      return {
+        talhao: { id: Number(t.id), nome: t.nome, propriedade: prop ? prop.nome : '', produtor: produtor ? produtor.nome : '', area_ha: t.area_ha, area_max: t.area_max,
+          cultura: pl ? pl.cultura : t.cultura, cultivar: (pl && pl.cultivar) || t.cultivar, safra: (pl && pl.safra) || t.safra },
+        atividades: lista, // sem `editavel`: corrigir exige conexão
+      };
+    }
+    return null;
+  },
+
+  /** Atividades deste talhão que ainda estão na fila de envio do aparelho. */
+  async _naFila(talhaoId) {
+    if (typeof Offline === 'undefined') return [];
+    const itens = await Offline.listar().catch(() => []);
+    return itens.filter(i => i.rota === 'atividades/salvar' && Number(i.campos.talhao_id) === Number(talhaoId)).map(i => {
+      const produtos = [];
+      for (let n = 0; n < 50; n++) {
+        const nome = i.campos[`produtos[${n}][nome]`];
+        if (nome) produtos.push({ nome, dose: Atividades._num(i.campos[`produtos[${n}][dose]`]), unidade: i.campos[`produtos[${n}][unidade]`] });
+      }
+      return { id: 0, pendente: true, erro: i.erro, rotulo: (i.rotulo || '').split(' · ')[0] || 'Atividade', icone: 'bi-cloud-arrow-up', data: i.campos.data_atividade,
+        safra: i.campos.safra, area_ha: Atividades._num(i.campos.area_ha), alvo: i.campos.alvo, observacao: i.campos.observacao, produtos };
+    });
+  },
+
+  _render(offline, pendentes) {
+    const t = Atividades.talhao, h = App.escapeHtml;
+    document.getElementById('btnNovaAtividade').classList.remove('d-none');
+    document.getElementById('atividadesCabecalho').innerHTML =
+      `<div class="fw-bold fs-5">${h(t.nome)}</div>
+       <div class="small text-muted">${h([t.produtor, t.propriedade].filter(Boolean).join(' · '))}</div>
+       <div class="small text-muted">${h([Number(t.area_ha) > 0 ? Atividades._br(t.area_ha, 1) + ' ha' : '', [t.cultura, t.cultivar].filter(Boolean).join(' '), t.safra ? 'safra ' + t.safra : ''].filter(Boolean).join(' · '))}</div>
+       ${offline ? '<div class="alert alert-warning py-2 small mt-2 mb-0"><i class="bi bi-wifi-off me-1"></i>Sem conexão: o que você registrar fica guardado e é enviado quando a internet voltar.</div>' : ''}`;
+    const todos = [...pendentes, ...Atividades.lista];
+    const alvo = document.getElementById('atividadesLista');
+    if (!todos.length) { alvo.innerHTML = '<p class="text-muted text-center py-3">Nenhuma atividade registrada neste talhão.</p>'; return; }
+    let safra = null;
+    alvo.innerHTML = todos.map(a => {
+      let cab = '';
+      const s = a.pendente ? 'Aguardando envio' : (a.safra ? 'Safra ' + a.safra : 'Sem safra informada');
+      if (s !== safra) { safra = s; cab = `<div class="small fw-semibold text-success border-bottom pt-2 pb-1">${h(s)}</div>`; }
+      const prods = (a.produtos || []).map(p => h(p.nome + (p.dose ? ' · ' + Atividades._br(p.dose) + ' ' + (p.unidade || '') : ''))).join('<br>');
+      const extra = [a.area_ha ? Atividades._br(a.area_ha, 1) + ' ha' : '', a.alvo ? 'alvo: ' + a.alvo : ''].filter(Boolean).join(' · ');
+      return `${cab}<div class="d-flex gap-2 py-2 border-bottom atividade-item">
+        <i class="bi ${h(a.icone)} fs-4 text-${a.pendente ? 'warning' : 'success'}"></i>
+        <div class="flex-grow-1" style="min-width:0">
+          <div class="d-flex justify-content-between gap-2"><strong>${h(a.rotulo)}</strong><span class="small text-muted text-nowrap">${h(Atividades._data(a.data))}</span></div>
+          ${prods ? `<div class="small">${prods}</div>` : ''}
+          ${extra ? `<div class="small text-muted">${h(extra)}</div>` : ''}
+          ${a.observacao ? `<div class="small text-muted">${h(a.observacao)}</div>` : ''}
+          ${a.erro ? `<div class="small text-danger">Não enviado: ${h(a.erro)}</div>` : ''}
+          ${a.usuario ? `<div class="small text-body-tertiary">por ${h(a.usuario)}</div>` : ''}
+        </div>
+        ${a.editavel ? `<button type="button" class="btn btn-sm btn-outline-secondary align-self-start" title="Editar" aria-label="Editar atividade" onclick="Atividades.editar(${Number(a.id)})"><i class="bi bi-pencil"></i></button>` : ''}
+      </div>`;
+    }).join('');
+  },
+
+  /** Troca a lista pelo formulário (um modal de cada vez) e volta à lista ao fechar. */
+  _abrirForm() {
+    const lista = document.getElementById('modalAtividades'), form = document.getElementById('modalAtividade');
+    const mostrar = () => {
+      bootstrap.Modal.getOrCreateInstance(form).show();
+      form.addEventListener('hidden.bs.modal', () => Atividades.abrir(Atividades.talhao.id), { once: true });
+    };
+    if (!lista.classList.contains('show')) { mostrar(); return; }
+    Atividades._indoAoForm = true;
+    lista.addEventListener('hidden.bs.modal', mostrar, { once: true });
+    bootstrap.Modal.getOrCreateInstance(lista).hide();
+  },
+
+  _preparar(titulo) {
+    const f = document.getElementById('formAtividade'), t = Atividades.talhao;
+    f.reset();
+    document.getElementById('atividadeTitulo').textContent = titulo;
+    document.getElementById('atividadeTalhaoNome').textContent = [t.produtor, t.nome].filter(Boolean).join(' · ');
+    f.elements.id.value = '';
+    f.elements.talhao_id.value = t.id;
+    f.elements.uuid.value = Atividades._uuid();
+    f.elements.data_atividade.max = Atividades._hoje();
+    f.elements.data_atividade.value = Atividades._hoje();
+    f.elements.area_ha.value = Number(t.area_ha) > 0 ? Atividades._br(t.area_ha, 2) : '';
+    App.safraNoSelect(f.elements.safra, t.safra || App.safraSugerida());
+    document.getElementById('atividadeProdutos').innerHTML = '';
+    document.getElementById('btnExcluirAtividade').classList.add('d-none');
+    return f;
+  },
+
+  nova() {
+    if (!Atividades.talhao) return;
+    Atividades._preparar('Registrar atividade');
+    Atividades.addProduto();
+    Atividades.tipoMudou();
+    Atividades._abrirForm();
+  },
+
+  editar(id) {
+    const a = Atividades.lista.find(x => x.id === id);
+    if (!a) return;
+    const f = Atividades._preparar('Editar atividade');
+    f.elements.id.value = a.id;
+    f.elements.tipo.value = a.tipo;
+    f.elements.data_atividade.value = a.data;
+    f.elements.area_ha.value = a.area_ha ? Atividades._br(a.area_ha, 2) : '';
+    f.elements.alvo.value = a.alvo || '';
+    f.elements.observacao.value = a.observacao || '';
+    if (a.safra) App.safraNoSelect(f.elements.safra, a.safra);
+    (a.produtos.length ? a.produtos : [{}]).forEach(p => Atividades.addProduto(p));
+    Atividades.tipoMudou();
+    document.getElementById('btnExcluirAtividade').classList.remove('d-none');
+    Atividades._abrirForm();
+  },
+
+  /** O tipo define a família sugerida, a unidade padrão e se o produto é obrigatório. */
+  tipoMudou() {
+    const o = document.getElementById('atividadeTipo').selectedOptions[0];
+    const fam = o ? o.dataset.familia || '' : '';
+    const exige = !!o && o.dataset.produto === '1';
+    const base = window.PRODUTOS_CAMPO || [];
+    const lista = fam ? base.filter(p => p.familia === fam) : base;
+    document.getElementById('dlProdutosCampo').innerHTML = (lista.length ? lista : base).map(p => `<option value="${App.escapeHtml(p.nome)}"></option>`).join('');
+    document.getElementById('atividadeProdutosRotulo').textContent = exige ? 'Produtos *' : 'Produtos (opcional)';
+    document.querySelectorAll('#atividadeProdutos .ativ-produto').forEach((l, i) => {
+      l.querySelector('[data-c=nome]').required = exige && i === 0;
+      const dose = l.querySelector('[data-c=dose]'), un = l.querySelector('[data-c=unidade]');
+      if (!dose.value.trim() && o && o.dataset.unidade) un.value = o.dataset.unidade; // não troca a unidade de dose já digitada
+    });
+    Atividades.totais();
+  },
+
+  addProduto(p) {
+    const cx = document.getElementById('atividadeProdutos');
+    if (cx.children.length >= 10) { App.alerta('Máximo de 10 produtos por atividade.', 'warning'); return; }
+    const o = document.getElementById('atividadeTipo').selectedOptions[0];
+    const un = (p && p.unidade) || (o && o.dataset.unidade) || 'L/ha';
+    const div = document.createElement('div');
+    div.className = 'ativ-produto border rounded p-2 mb-2';
+    div.innerHTML = `
+      <div class="d-flex gap-2 mb-2">
+        <input class="form-control" data-c="nome" list="dlProdutosCampo" maxlength="160" autocomplete="off" placeholder="Nome do produto" aria-label="Nome do produto">
+        <button type="button" class="btn btn-outline-danger" title="Remover produto" aria-label="Remover produto" onclick="Atividades.removerProduto(this)"><i class="bi bi-x-lg"></i></button>
+      </div>
+      <div class="d-flex gap-2 align-items-center">
+        <input class="form-control" data-c="dose" inputmode="decimal" placeholder="Dose" aria-label="Dose" style="max-width:110px" oninput="Atividades.totais()">
+        <select class="form-select" data-c="unidade" aria-label="Unidade da dose" style="max-width:130px" onchange="Atividades.totais()">${(window.UNIDADES_DOSE || []).map(u => `<option${u === un ? ' selected' : ''}>${u}</option>`).join('')}</select>
+        <span class="small text-muted" data-c="total"></span>
+      </div>`;
+    if (p && p.nome) div.querySelector('[data-c=nome]').value = p.nome;
+    if (p && p.dose) div.querySelector('[data-c=dose]').value = Atividades._br(p.dose);
+    cx.appendChild(div);
+    Atividades._numerar();
+    Atividades.totais();
+  },
+
+  removerProduto(btn) {
+    const cx = document.getElementById('atividadeProdutos');
+    btn.closest('.ativ-produto').remove();
+    if (!cx.children.length) Atividades.addProduto();
+    Atividades._numerar();
+    Atividades.tipoMudou();
+  },
+
+  /** Nomes com índice: a fila offline guarda um valor por nome (produtos[] se perderia). */
+  _numerar() {
+    document.querySelectorAll('#atividadeProdutos .ativ-produto').forEach((l, i) =>
+      l.querySelectorAll('input[data-c],select[data-c]').forEach(c => { c.name = `produtos[${i}][${c.dataset.c}]`; }));
+  },
+
+  /** Total usado = dose × área, para conferir com a embalagem. */
+  totais() {
+    const area = Atividades._num(document.getElementById('atividadeArea').value);
+    document.querySelectorAll('#atividadeProdutos .ativ-produto').forEach(l => {
+      const dose = Atividades._num(l.querySelector('[data-c=dose]').value);
+      const m = l.querySelector('[data-c=unidade]').value.match(/^(.+)\/ha$/);
+      let txt = '';
+      if (dose > 0 && area > 0 && m) {
+        let q = dose * area, u = m[1];
+        if ((u === 'mL' || u === 'g') && q >= 1000) { q /= 1000; u = u === 'mL' ? 'L' : 'kg'; }
+        txt = `= ${Atividades._br(q, 1)} ${u} no talhão`;
+      }
+      l.querySelector('[data-c=total]').textContent = txt;
+    });
+  },
+
+  async salvar(ev) {
+    ev.preventDefault();
+    const f = ev.target;
+    const area = Atividades._num(f.elements.area_ha.value);
+    // Mesma regra do servidor, para o erro aparecer no campo mesmo sem sinal
+    if (area !== null && Number(Atividades.talhao.area_max) > 0 && area > Atividades.talhao.area_max) {
+      App.alerta('A área informada é maior que o talhão.', 'warning'); return false;
+    }
+    if (f.elements.data_atividade.value > Atividades._hoje()) { App.alerta('A data da atividade não pode ser no futuro.', 'warning'); return false; }
+    try {
+      const rotulo = f.elements.tipo.selectedOptions[0].textContent + ' · ' + Atividades.talhao.nome;
+      const r = await App.enviarFormOffline(f, 'index.php?r=atividades/salvar', { modulo: 'atividades', rotulo });
+      App.alerta(r.offline ? 'Atividade guardada no aparelho — será enviada quando a internet voltar.' : 'Atividade salva.', r.offline ? 'warning' : 'success');
+      Atividades._mudou = !r.offline;
+      bootstrap.Modal.getInstance('#modalAtividade').hide(); // volta à lista atualizada
+    } catch (e) { App.alerta(e.message, 'danger'); }
+    return false;
+  },
+
+  async excluir() {
+    const id = Number(document.getElementById('formAtividade').elements.id.value);
+    if (!id || !confirm('Excluir esta atividade?')) return;
+    try {
+      const fd = new FormData();
+      fd.append('id', id);
+      await App.json('index.php?r=atividades/excluir', { method: 'POST', body: fd });
+      App.alerta('Atividade excluída.');
+      Atividades._mudou = true;
+      bootstrap.Modal.getInstance('#modalAtividade').hide();
+    } catch (e) { App.alerta(e instanceof TypeError ? 'Sem conexão — exclua quando estiver online.' : e.message, 'danger'); }
+  },
+
+  /** Lista fechada de vez: a ficha mostra a última atividade atualizada. */
+  _aoFechar() {
+    if (Atividades._indoAoForm) { Atividades._indoAoForm = false; return; }
+    if (Atividades._mudou && typeof Clientes !== 'undefined' && Clientes.fichaClienteId && document.getElementById('painelFicha').classList.contains('show')) {
+      Atividades._mudou = false;
+      Clientes.ficha(Clientes.fichaClienteId, 'abaTalhoes');
+    }
+  },
+};
+
 /* ==================== CROQUI DAS PROPRIEDADES (Fase 6A) ==================== */
 
 const Croqui = {
@@ -5519,7 +5826,7 @@ const OfflineView = {
         <td class="d-none d-md-table-cell">${c.situacao ? `<span class="badge text-bg-${c.situacao === 'Associado' ? 'success' : 'secondary'}">${App.escapeHtml(c.situacao)}</span>` : '—'}</td>
         <td class="d-none d-lg-table-cell">${App.escapeHtml(c.nivel_tecnologico || '')}</td>
         <td class="d-none d-lg-table-cell">${c.ultima_visita ? App.escapeHtml(String(c.ultima_visita).split('-').reverse().join('/')) : '—'}</td>
-        <td class="text-end text-nowrap"><button class="btn btn-sm btn-success" onclick="Visitas.nova(${Number(c.id)})" title="Nova visita"><i class="bi bi-clipboard2-plus"></i></button></td>
+        <td class="text-end text-nowrap"><button class="btn btn-sm btn-outline-success me-1" onclick="Atividades.porProdutor(${Number(c.id)})" title="Atividades de campo"><i class="bi bi-list-check"></i></button><button class="btn btn-sm btn-success" onclick="Visitas.nova(${Number(c.id)})" title="Nova visita"><i class="bi bi-clipboard2-plus"></i></button></td>
       </tr>`).join('');
     OfflineView.banner('Modo offline — carteira salva de ' + quando + '. A ficha completa e a busca do servidor exigem conexão.');
   },
