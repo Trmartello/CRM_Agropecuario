@@ -84,6 +84,8 @@ Regras de código:
 - `app.css`, `app.js` e `offline.js` são versionados por `filemtime` no layout — automático.
 - Outros assets estáticos novos: adicionar na lista do `sw.js` **e** incrementar a constante `CACHE` (vN) — senão o service worker serve versão antiga.
 
+**Recuperação de acesso (sem e-mail):** `App\Core\RecuperacaoAcesso` — definir no Railway as variáveis `RESET_SENHA_EMAIL` (e-mail do usuário, ou `admin` = 1º Administrador ativo) e `RESET_SENHA_NOVA` (≥ 8 caracteres): no próximo acesso a senha temporária é aplicada uma vez (marca `reset_senha_marca` em `configuracoes`), com troca obrigatória no login, bloqueio de tentativas limpo e auditoria `reset_senha`; o log do servidor diz qual e-mail foi alterado. Apagar as variáveis depois. Não existe "esqueci minha senha" por e-mail (o app não tem SMTP).
+
 **Sessão/login:** persistente por 30 dias via token hasheado em `sessoes_persistentes` (sobrevive a deploys). `Auth::iniciarSessao()` restaura sozinho.
 
 **Identidade visual:** logo e favicon personalizáveis em Configurações (Administrador), gravados em base64 no banco (`configuracoes`) e servidos por `arquivo/logo|favicon` — não usar arquivos em uploads para identidade.
