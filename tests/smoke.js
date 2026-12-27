@@ -1,8 +1,9 @@
 /* Smoke test — CRM AGRO Copérdia
  *
  * Percorre o fluxo essencial de ponta a ponta num navegador real:
- * login → priorização → nova visita (100%) → despesa KM → evento de agenda →
- * reclamação → escrita offline + sincronização → auditoria (admin) → logout.
+ * login → priorização → base do CAR offline → nova visita (100%) → despesa KM →
+ * evento de agenda → reclamação → escrita offline + sincronização → auditoria
+ * (admin) → logout.
  *
  * Uso (requer Node + playwright-core e um Chromium):
  *   npm i playwright-core
@@ -57,6 +58,15 @@ async function login(p, email, senha) {
   await p.waitForLoadState('networkidle');
   const linhasPrio = await p.$$eval('#tabelaPriorizacao tr', rs => rs.length).catch(() => 0);
   ok('priorização', linhasPrio > 0, `${linhasPrio} produtores`);
+
+  // 2b. Base do CAR para uso offline: precisa responder para o perfil de CAMPO
+  // (regressão: a consulta da região da carteira quebrava só para técnico/vendedor)
+  const car = await p.evaluate(async () => {
+    const r = await fetch('index.php?r=sync/car-municipio', { headers: { 'X-Requested-With': 'fetch' } });
+    return { status: r.status, corpo: await r.json().catch(() => null) };
+  }).catch(e => ({ status: 0, corpo: null, erro: String(e) }));
+  ok('CAR offline (perfil de campo)', car.status === 200 && !!car.corpo && car.corpo.ok === true && Array.isArray(car.corpo.imoveis),
+    `HTTP ${car.status}`);
 
   // 3. Nova visita 100%
   await p.evaluate(() => Visitas.nova());
