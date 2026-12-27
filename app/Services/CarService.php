@@ -201,52 +201,109 @@ class CarService
      */
     public static function imovelNoPonto(float $lat, float $lng, float $tolMetros = 0.0): ?array
     {
-        $candidatos = Database::todos(
-            'SELECT cod_imovel, contorno, area_ha FROM car_imoveis
-              WHERE min_lat >= ? AND min_lat <= ? AND max_lat >= ? AND min_lng <= ? AND max_lng >= ?',
-            [$lat - self::MAX_SPAN_GRAU, $lat, $lat, $lng, $lng]
-        );
-        foreach ($candidatos as $c) {
-            $pontos = json_decode((string) $c['contorno'], true);
-            if (is_array($pontos) && self::dentro($lat, $lng, $pontos)) {
-                return [
-                    'cod' => $c['cod_imovel'],
-                    'contorno' => $pontos,
-                    'area_ha' => (float) $c['area_ha'],
-                    'aproximado' => false,
-                    'dist_m' => 0,
-                ];
+        $ids = array_column(self::caixasNaArea($lat, $lng, $lat, $lng), 'id');
+        foreach (array_chunk($ids, 50) as $lote) {
+            $linhas = self::carregar($lote);
+            foreach ($lote as $id) {
+                $c = $linhas[$id] ?? null;
+                $pontos = $c !== null ? json_decode((string) $c['contorno'], true) : null;
+                if (is_array($pontos) && self::dentro($lat, $lng, $pontos)) {
+                    return [
+                        'cod' => $c['cod_imovel'],
+                        'contorno' => $pontos,
+                        'area_ha' => (float) $c['area_ha'],
+                        'aproximado' => false,
+                        'dist_m' => 0,
+                    ];
+                }
             }
         }
         if ($tolMetros <= 0) {
             return null;
         }
-        // Tolerante: imóvel mais próximo dentro do raio (pré-filtro por bbox com folga)
-        $grau = $tolMetros / 111000.0;
-        $perto = Database::todos(
-            'SELECT cod_imovel, contorno, area_ha FROM car_imoveis
+        // Tolerante: imóvel mais próximo dentro do raio
+        $melhor = self::maisPertoDoPonto($lat, $lng, $tolMetros);
+        if ($melhor === null || $melhor['dist'] > $tolMetros) {
+            return null;
+        }
+        return [
+            'cod' => $melhor['linha']['cod_imovel'],
+            'contorno' => $melhor['pontos'],
+            'area_ha' => (float) $melhor['linha']['area_ha'],
+            'aproximado' => true,
+            'dist_m' => (int) round($melhor['dist']),
+        ];
+    }
+
+    /**
+     * Caixas (id + bbox) dos imóveis que tocam a área, lidas SÓ do índice.
+     * As colunas pedidas estão todas em idx_car_bbox, então o banco não abre as
+     * linhas (que carregam o contorno). Pedir o contorno aqui fazia o MySQL trocar
+     * o índice por leitura da tabela INTEIRA na base estadual (1,27 milhão de
+     * imóveis, ~860 MB): 28 s com o cache frio. O contorno vem depois, por id.
+     */
+    private static function caixasNaArea(float $minLat, float $minLng, float $maxLat, float $maxLng): array
+    {
+        return Database::todos(
+            'SELECT id, min_lat, min_lng, max_lat, max_lng FROM car_imoveis FORCE INDEX (idx_car_bbox)
               WHERE min_lat >= ? AND min_lat <= ? AND max_lat >= ? AND max_lng >= ? AND min_lng <= ?',
-            [$lat - $grau - self::MAX_SPAN_GRAU, $lat + $grau, $lat - $grau, $lng - $grau, $lng + $grau]
+            [$minLat - self::MAX_SPAN_GRAU, $maxLat, $minLat, $minLng, $maxLng]
         );
+    }
+
+    /** Linhas completas (com contorno) dos ids informados, indexadas por id. */
+    private static function carregar(array $ids): array
+    {
+        if (!$ids) {
+            return [];
+        }
+        $marcas = implode(',', array_fill(0, count($ids), '?'));
+        $linhas = Database::todos(
+            "SELECT id, cod_imovel, municipio, uf, contorno, area_ha FROM car_imoveis WHERE id IN ({$marcas})",
+            array_values($ids)
+        );
+        return array_column($linhas, null, 'id');
+    }
+
+    /**
+     * Imóvel mais próximo do ponto entre os que tocam o raio. A distância até a
+     * CAIXA nunca é maior que a distância até o imóvel: visitando as caixas da mais
+     * perto para a mais longe, dá para parar assim que a próxima caixa já está além
+     * do melhor imóvel — sem carregar o contorno de todos os vizinhos.
+     * Devolve ['dist','pontos','linha'] ou null.
+     */
+    private static function maisPertoDoPonto(float $lat, float $lng, float $raioMetros): ?array
+    {
+        $grau = $raioMetros / 111000.0;
+        $mLat = 110574.0;                              // mesma escala de distanciaAoAnel
+        $mLng = 111320.0 * cos(deg2rad($lat));
+        $porId = [];
+        foreach (self::caixasNaArea($lat - $grau, $lng - $grau, $lat + $grau, $lng + $grau) as $c) {
+            $dy = max(0.0, (float) $c['min_lat'] - $lat, $lat - (float) $c['max_lat']) * $mLat;
+            $dx = max(0.0, (float) $c['min_lng'] - $lng, $lng - (float) $c['max_lng']) * $mLng;
+            $porId[$c['id']] = hypot($dx, $dy);
+        }
+        asort($porId);
+
         $melhor = null;
-        $melhorDist = INF;
-        foreach ($perto as $c) {
-            $pontos = json_decode((string) $c['contorno'], true);
-            if (!is_array($pontos)) {
-                continue;
+        foreach (array_chunk($porId, 20, true) as $lote) {
+            // 1 m de folga: a caixa é arredondada na 7ª casa
+            if ($melhor !== null && reset($lote) - 1.0 > $melhor['dist']) {
+                break;
             }
-            $d = self::distanciaAoPoligono($lat, $lng, $pontos);
-            if ($d < $melhorDist) {
-                $melhorDist = $d;
-                $melhor = ['cod' => $c['cod_imovel'], 'contorno' => $pontos, 'area_ha' => (float) $c['area_ha']];
+            $linhas = self::carregar(array_keys($lote));
+            foreach (array_keys($lote) as $id) {
+                $pontos = isset($linhas[$id]) ? json_decode((string) $linhas[$id]['contorno'], true) : null;
+                if (!is_array($pontos)) {
+                    continue;
+                }
+                $d = self::distanciaAoPoligono($lat, $lng, $pontos);
+                if ($melhor === null || $d < $melhor['dist']) {
+                    $melhor = ['dist' => $d, 'pontos' => $pontos, 'linha' => $linhas[$id]];
+                }
             }
         }
-        if ($melhor !== null && $melhorDist <= $tolMetros) {
-            $melhor['aproximado'] = true;
-            $melhor['dist_m'] = (int) round($melhorDist);
-            return $melhor;
-        }
-        return null;
+        return $melhor;
     }
 
     /**
@@ -268,7 +325,8 @@ class CarService
      */
     public static function imoveisNaBBox(float $minLat, float $minLng, float $maxLat, float $maxLng, ?string $municipio = null, int $limite = 800): array
     {
-        $sql = 'SELECT cod_imovel, contorno, area_ha FROM car_imoveis
+        // índice obrigatório: sem ele o MySQL pode ler a tabela inteira (ver caixasNaArea)
+        $sql = 'SELECT cod_imovel, contorno, area_ha FROM car_imoveis FORCE INDEX (idx_car_bbox)
                  WHERE min_lat >= ? AND min_lat <= ? AND max_lat >= ? AND max_lng >= ? AND min_lng <= ?';
         $params = [$minLat - self::MAX_SPAN_GRAU, $maxLat, $minLat, $minLng, $maxLng];
         if ($municipio !== null && trim($municipio) !== '') {
@@ -328,29 +386,15 @@ class CarService
      */
     public static function maisProximo(float $lat, float $lng, float $raioMetros = 10000.0): ?array
     {
-        $grau = $raioMetros / 111000.0;
-        $cand = Database::todos(
-            'SELECT municipio, uf, contorno FROM car_imoveis
-              WHERE min_lat >= ? AND min_lat <= ? AND max_lat >= ? AND max_lng >= ? AND min_lng <= ?',
-            [$lat - $grau - self::MAX_SPAN_GRAU, $lat + $grau, $lat - $grau, $lng - $grau, $lng + $grau]
-        );
-        $melhor = null;
-        $melhorDist = INF;
-        foreach ($cand as $c) {
-            $pontos = json_decode((string) $c['contorno'], true);
-            if (!is_array($pontos)) {
-                continue;
-            }
-            $d = self::distanciaAoPoligono($lat, $lng, $pontos);
-            if ($d < $melhorDist) {
-                $melhorDist = $d;
-                $melhor = $c;
-            }
-        }
+        $melhor = self::maisPertoDoPonto($lat, $lng, $raioMetros);
         if ($melhor === null) {
             return null;
         }
-        return ['dist_m' => (int) round($melhorDist), 'municipio' => $melhor['municipio'], 'uf' => $melhor['uf']];
+        return [
+            'dist_m' => (int) round($melhor['dist']),
+            'municipio' => $melhor['linha']['municipio'],
+            'uf' => $melhor['linha']['uf'],
+        ];
     }
 
     /**
