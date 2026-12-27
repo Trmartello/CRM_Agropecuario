@@ -99,6 +99,8 @@ try {
         '<p>Após ajustar, recarregue esta página — o banco será instalado automaticamente.</p></body></html>';
     exit;
 }
+// Recuperação de acesso pelas variáveis do servidor (RESET_SENHA_EMAIL/RESET_SENHA_NOVA)
+\App\Core\RecuperacaoAcesso::aplicar();
 Auth::iniciarSessao();
 
 // Endurecimento CSRF: escrita (POST) só a partir do próprio site. Navegadores
