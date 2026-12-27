@@ -191,15 +191,35 @@ $corInad = $inad['cor'] === 'orange' ? 'warning' : $inad['cor'];
       </div>
     </details>
 
-    <h6 class="text-success"><i class="bi bi-calendar3 me-1"></i>Planejamento de safra
+    <?php
+      // Plano da safra ATUAL; sem ele, o da última safra anterior aparece como referência
+      // (a safra comercial vira sozinha e o plano não é herdado — é a intenção de cada safra)
+      $safraFicha = $painel['safra'] ?? null;
+      $planosAtuais = array_values(array_filter($planos, fn ($pl) => $safraFicha && (int) $pl['safra_id'] === (int) $safraFicha['id']));
+      $planosAnteriores = [];
+      foreach ($planos as $pl) {
+          if ($safraFicha && $pl['safra_inicio'] < $safraFicha['data_inicio']
+              && (!$planosAnteriores || $planosAnteriores[0]['safra_id'] === $pl['safra_id'])) {
+              $planosAnteriores[] = $pl; // já vêm da safra mais recente para a mais antiga
+          }
+      }
+      $rotuloPlano = fn (array $pl): string => e($pl['cultura']) . ': ' . numero($pl['area_ha'], 0) . ' ha' . ($pl['propriedade'] ? ' (' . e($pl['propriedade']) . ')' : '');
+    ?>
+    <h6 class="text-success"><i class="bi bi-calendar3 me-1"></i>Planejamento da safra<?= $safraFicha ? ' ' . e($safraFicha['nome']) : '' ?>
       <button class="btn btn-sm btn-outline-success ms-2" onclick="Clientes.novoPlanoSafra(<?= $cliente['id'] ?>)"><i class="bi bi-plus-lg"></i> Intenção de plantio</button>
     </h6>
-    <?php if ($planos): ?>
+    <?php if ($planosAtuais): ?>
       <ul class="list-inline small mb-2">
-        <?php foreach ($planos as $pl): ?>
-          <li class="list-inline-item badge text-bg-light border text-dark"><?= e($pl['cultura']) ?>: <?= numero($pl['area_ha'], 0) ?> ha<?= $pl['propriedade'] ? ' (' . e($pl['propriedade']) . ')' : '' ?></li>
+        <?php foreach ($planosAtuais as $pl): ?>
+          <li class="list-inline-item badge text-bg-light border text-dark"><?= $rotuloPlano($pl) ?></li>
         <?php endforeach; ?>
       </ul>
+    <?php elseif ($planosAnteriores): ?>
+      <p class="small text-muted mb-2" id="planoSafraAnterior">
+        <i class="bi bi-info-circle me-1"></i>Ainda sem intenção de plantio para a safra <?= e($safraFicha['nome']) ?>.
+        Na safra <?= e($planosAnteriores[0]['safra']) ?>:
+        <?php foreach ($planosAnteriores as $pl): ?><span class="badge text-bg-light border text-secondary me-1"><?= $rotuloPlano($pl) ?></span><?php endforeach; ?>
+      </p>
     <?php endif; ?>
     <?php if ($demandaPlano): ?>
       <div class="table-responsive">
@@ -217,7 +237,7 @@ $corInad = $inad['cor'] === 'orange' ? 'warning' : $inad['cor'];
           </tbody>
         </table>
       </div>
-    <?php else: ?>
+    <?php elseif (!$planosAnteriores): // com plano da safra anterior, o aviso acima já diz que falta o novo ?>
       <p class="text-muted small">Sem intenção de plantio registrada para a safra atual.</p>
     <?php endif; ?>
   </div>

@@ -18,19 +18,27 @@ class ComercialService
     /** Cache por requisição (as safras não mudam no meio de uma página). */
     private static array $cacheSafras = [];
 
+    /**
+     * Safra comercial de HOJE. Vira sozinha pelo calendário (SafraService): a marca
+     * `safras.atual` deixou de ser fixa — antes ficou parada em 2025/26 depois que
+     * a safra acabou, e tudo seguia sendo lançado nela.
+     */
     public static function safraAtual(): ?array
     {
         if (!array_key_exists('atual', self::$cacheSafras)) {
-            self::$cacheSafras['atual'] = Database::um('SELECT * FROM safras WHERE atual = 1 LIMIT 1');
+            self::$cacheSafras['atual'] = SafraService::garantirAtual();
         }
         return self::$cacheSafras['atual'];
     }
 
+    /** A safra imediatamente anterior à atual (pela data de início). */
     public static function safraAnterior(): ?array
     {
         if (!array_key_exists('anterior', self::$cacheSafras)) {
-            self::$cacheSafras['anterior'] = Database::um(
-                'SELECT * FROM safras WHERE atual = 0 ORDER BY data_inicio DESC LIMIT 1'
+            $atual = self::safraAtual();
+            self::$cacheSafras['anterior'] = $atual === null ? null : Database::um(
+                'SELECT * FROM safras WHERE data_inicio < ? ORDER BY data_inicio DESC LIMIT 1',
+                [$atual['data_inicio']]
             );
         }
         return self::$cacheSafras['anterior'];

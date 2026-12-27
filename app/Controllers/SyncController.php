@@ -137,8 +137,11 @@ class SyncController
         // cobre só a área onde o técnico atua (o online segue statewide).
         [$filtro, $params] = Permissoes::filtroCarteira();
         $reg = Database::um(
-            "SELECT MIN(latitude) mila, MAX(latitude) mala, MIN(longitude) milo, MAX(longitude) malo
-               FROM clientes WHERE ativo = 1 AND latitude IS NOT NULL AND longitude IS NOT NULL AND {$filtro}",
+            // alias c: o filtro da carteira é "c.responsavel_id = ?" para técnico/vendedor
+            // (sem o alias a consulta falhava só para eles — gestores recebem "1=1")
+            "SELECT MIN(c.latitude) mila, MAX(c.latitude) mala, MIN(c.longitude) milo, MAX(c.longitude) malo
+               FROM clientes c
+              WHERE c.ativo = 1 AND c.latitude IS NOT NULL AND c.longitude IS NOT NULL AND {$filtro}",
             $params
         );
         $bbox = null;

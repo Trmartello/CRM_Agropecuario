@@ -230,12 +230,15 @@ class ClientesController
         $historicoCompras = ComercialService::historicoCompras($id);
         $potencial = PotencialService::porCliente($id);
         $demandaPlano = PotencialService::demandaPlanoSafra($id);
+        // Planos com a safra de cada um: a ficha mostra os da safra atual e, como
+        // referência, os da última safra anterior (o plano não é herdado na virada)
         $planos = Database::todos(
-            'SELECT ps.*, cu.nome AS cultura, pr.nome AS propriedade
+            'SELECT ps.*, cu.nome AS cultura, pr.nome AS propriedade, s.nome AS safra, s.data_inicio AS safra_inicio
                FROM planos_safra ps
                JOIN culturas cu ON cu.id = ps.cultura_id
+               JOIN safras s ON s.id = ps.safra_id
                LEFT JOIN propriedades pr ON pr.id = ps.propriedade_id
-              WHERE ps.cliente_id = ? ORDER BY cu.nome',
+              WHERE ps.cliente_id = ? ORDER BY s.data_inicio DESC, cu.nome',
             [$id]
         );
         $historico = Database::todos(

@@ -1,8 +1,9 @@
 /* Smoke test — CRM AGRO Copérdia
  *
  * Percorre o fluxo essencial de ponta a ponta num navegador real:
- * login → priorização → nova visita (100%) → despesa KM → evento de agenda →
- * reclamação → escrita offline + sincronização → auditoria (admin) → logout.
+ * login → priorização → base do CAR offline → nova visita (100%) → despesa KM →
+ * evento de agenda → reclamação → escrita offline + sincronização → auditoria
+ * (admin) → safra comercial atual → logout.
  *
  * Uso (requer Node + playwright-core e um Chromium):
  *   npm i playwright-core
@@ -57,6 +58,15 @@ async function login(p, email, senha) {
   await p.waitForLoadState('networkidle');
   const linhasPrio = await p.$$eval('#tabelaPriorizacao tr', rs => rs.length).catch(() => 0);
   ok('priorização', linhasPrio > 0, `${linhasPrio} produtores`);
+
+  // 2b. Base do CAR para uso offline: precisa responder para o perfil de CAMPO
+  // (regressão: a consulta da região da carteira quebrava só para técnico/vendedor)
+  const car = await p.evaluate(async () => {
+    const r = await fetch('index.php?r=sync/car-municipio', { headers: { 'X-Requested-With': 'fetch' } });
+    return { status: r.status, corpo: await r.json().catch(() => null) };
+  }).catch(e => ({ status: 0, corpo: null, erro: String(e) }));
+  ok('CAR offline (perfil de campo)', car.status === 200 && !!car.corpo && car.corpo.ok === true && Array.isArray(car.corpo.imoveis),
+    `HTTP ${car.status}`);
 
   // 3. Nova visita 100%
   await p.evaluate(() => Visitas.nova());
@@ -159,6 +169,18 @@ async function login(p, email, senha) {
   await p.waitForLoadState('networkidle');
   const eventosAud = await p.$$eval('tbody tr', rs => rs.length).catch(() => 0);
   ok('auditoria (admin)', eventosAud > 0, `${eventosAud} eventos`);
+
+  // 8b. Safra comercial: a atual tem de conter a data de hoje (vira sozinha pelo
+  // calendário). As safras do seed vão de 01/09 a 31/08 e se chamam "AAAA/AA".
+  const agora = new Date();
+  const anoIni = agora.getUTCMonth() >= 8 ? agora.getUTCFullYear() : agora.getUTCFullYear() - 1;
+  const safraEsperada = `${anoIni}/${String(anoIni + 1).slice(2)}`;
+  const safraFicha = await p.evaluate(async () => {
+    const html = await (await fetch('index.php?r=clientes/ficha&id=1', { headers: { 'X-Requested-With': 'fetch' } })).text();
+    const m = html.match(/por família \(safra ([^)]*)\)/);
+    return m ? m[1] : null;
+  }).catch(() => null);
+  ok('safra comercial atual', safraFicha === safraEsperada, `ficha mostra ${safraFicha}, hoje é safra ${safraEsperada}`);
 
   // 9. Logout
   await p.goto(BASE + '/index.php?r=login/sair');
