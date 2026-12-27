@@ -95,6 +95,33 @@ async function login(p, email, senha) {
   await p.waitForURL(/r=visitas/, { timeout: 8000 }).catch(() => {});
   await p.waitForLoadState('networkidle');
 
+  // 3b. Atividade de campo: sem sinal vai para a fila e entra uma vez só ao reconectar
+  await p.goto(BASE + '/index.php?r=clientes');
+  await p.waitForLoadState('networkidle');
+  const ativ = await p.evaluate(async (marca) => {
+    await Offline.baixarCarteira();
+    const snap = await Offline.lerSnapshot();
+    const cid = Object.keys(snap.apoio).find(c => snap.apoio[c].talhoes.length);
+    const talhao = snap.apoio[cid].talhoes[0].id;
+    const fd = new FormData();
+    fd.append('talhao_id', talhao);
+    fd.append('uuid', 'smoke-' + Date.now());
+    fd.append('tipo', 'fungicida');
+    fd.append('data_atividade', new Date().toISOString().slice(0, 10));
+    fd.append('produtos[0][nome]', marca + ' produto');
+    fd.append('produtos[0][dose]', '0,5');
+    fd.append('produtos[0][unidade]', 'L/ha');
+    // a mesma atividade em dois envios (resposta perdida na rede ruim)
+    await Offline.enfileirar('atividades/salvar', fd, { modulo: 'atividades', rotulo: marca });
+    await Offline.enfileirar('atividades/salvar', fd, { modulo: 'atividades', rotulo: marca });
+    await Offline.sincronizar();
+    const d = await App.json('index.php?r=atividades/listar&talhao_id=' + talhao);
+    const minhas = d.atividades.filter(a => a.produtos.some(x => x.nome === marca + ' produto'));
+    for (const a of minhas) { const f = new FormData(); f.append('id', a.id); await App.json('index.php?r=atividades/excluir', { method: 'POST', body: f }); }
+    return { n: minhas.length, dose: minhas[0] && minhas[0].produtos[0].dose, fila: (await Offline.listar()).length };
+  }, MARCA).catch(e => ({ n: -1, erro: String(e) }));
+  ok('atividade de campo (fila, sem duplicar)', ativ.n === 1 && ativ.dose === 0.5 && ativ.fila === 0, JSON.stringify(ativ));
+
   // 4. Despesa KM (via fetch com o form da página)
   await p.goto(BASE + '/index.php?r=despesas');
   await p.waitForLoadState('networkidle');

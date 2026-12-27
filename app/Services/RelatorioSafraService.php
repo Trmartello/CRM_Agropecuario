@@ -62,6 +62,9 @@ class RelatorioSafraService
             [$clienteId, $safraId]
         );
 
+        // ---- Atividades de campo na janela da safra (v52; sem R$) ----
+        $atividades = AtividadeCampoService::doClienteNoPeriodo($clienteId, $inicio, $fim);
+
         // ---- Assistência técnica na janela da safra ----
         $visitasResumo = Database::um(
             'SELECT COUNT(*) AS total, COALESCE(SUM(finalizada = 1), 0) AS finalizadas,
@@ -176,7 +179,7 @@ class RelatorioSafraService
         }
 
         return compact(
-            'cliente', 'safra', 'anterior', 'plantios', 'mediasProdutividade', 'planos',
+            'cliente', 'safra', 'anterior', 'plantios', 'mediasProdutividade', 'planos', 'atividades',
             'visitasResumo', 'visitasPorMes', 'recomendacoes', 'checklistResumo', 'checklistCriticos',
             'comprasFamilia', 'totalSafra', 'totalAnterior', 'pedidos', 'entregasPendentes',
             'reclamacoes', 'croquis'

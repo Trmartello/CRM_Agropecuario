@@ -506,7 +506,7 @@ $corInad = $inad['cor'] === 'orange' ? 'warning' : $inad['cor'];
     <?= $cardTotal(true) ?>
     <?php
       // Linha de um talhão (usada por área e no grupo "fora das áreas")
-      $itemTalhao = function (array $t, array $exclusoesPol, array $imoveisLista, bool $recuado) use ($plantiosAtivos, $colheitas): string {
+      $itemTalhao = function (array $t, array $exclusoesPol, array $imoveisLista, bool $recuado) use ($plantiosAtivos, $colheitas, $atividadesResumo): string {
           $pa = $plantiosAtivos[(int) $t['id']] ?? null;
           $co = $colheitas[(int) $t['id']] ?? null;
           $h = '<li class="list-group-item py-1 d-flex justify-content-between align-items-center flex-wrap gap-1' . ($recuado ? ' ps-4' : '') . '">'
@@ -523,7 +523,12 @@ $corInad = $inad['cor'] === 'orange' ? 'warning' : $inad['cor'];
               $h .= '<span class="badge text-bg-light border text-dark ms-1" title="Colhido em ' . data_br($co['colhido_em']) . '"><i class="bi bi-check2-circle me-1"></i>Colhido'
                   . ($co['produtividade'] ? ': ' . numero($co['produtividade'], 1) . ' sc/ha' : '') . '</span>';
           }
+          $at = $atividadesResumo[(int) $t['id']] ?? null; // v52
+          if ($at) {
+              $h .= '<div class="small text-muted"><i class="bi bi-list-check me-1"></i>Última atividade: ' . e($at['ultima']) . ' · ' . data_br($at['data']) . '</div>';
+          }
           $h .= '</span><span class="btn-group">';
+          $h .= '<button class="btn btn-sm btn-success" title="Atividades de campo: aplicações, adubações e outras" onclick="Atividades.abrir(' . (int) $t['id'] . ')"><i class="bi bi-list-check me-1"></i>Atividades' . ($at ? ' (' . (int) $at['total'] . ')' : '') . '</button>';
           // nome via json_attr: entidades de e() são decodificadas antes do JS rodar (XSS em onclick)
           if ($pa) {
               $h .= '<button class="btn btn-sm btn-outline-success" title="Encerrar plantio registrando a colheita" onclick="Plantios.colheita(' . (int) $pa['id'] . ', ' . json_attr($t['nome']) . ')"><i class="bi bi-basket me-1"></i>Colheita</button>';

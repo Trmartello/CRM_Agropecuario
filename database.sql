@@ -785,6 +785,8 @@ CREATE TABLE calendario_agronomico (
 DROP TABLE IF EXISTS visita_checklist;
 DROP TABLE IF EXISTS manejos_fase;
 DROP TABLE IF EXISTS fenologia_estagios;
+DROP TABLE IF EXISTS atividade_produtos;
+DROP TABLE IF EXISTS atividades_campo;
 DROP TABLE IF EXISTS plantios;
 
 -- Plantio real por talhão (a data ancora a linha do tempo fenológica).
@@ -848,6 +850,40 @@ CREATE TABLE visita_checklist (
   UNIQUE KEY uq_visita_manejo (visita_id, manejo_id),
   FOREIGN KEY (visita_id) REFERENCES visitas(id) ON DELETE CASCADE,
   FOREIGN KEY (manejo_id) REFERENCES manejos_fase(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Atividades de campo (v52): o que foi feito no talhão. SEM R$ — custo individual é
+-- fechado para o campo; plantio e colheita continuam em `plantios`.
+CREATE TABLE atividades_campo (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  uuid VARCHAR(36) NULL COMMENT 'gerado no formulário: o mesmo envio repetido não duplica',
+  talhao_id INT NOT NULL,
+  plantio_id INT NULL COMMENT 'plantio que estava no talhão na data (preenchido pelo servidor)',
+  safra VARCHAR(9) NULL COMMENT 'AAAA/AAAA, como em plantios.safra',
+  tipo VARCHAR(30) NOT NULL COMMENT 'AtividadeCampoService::TIPOS',
+  data_atividade DATE NOT NULL,
+  area_ha DECIMAL(10,2) NULL,
+  alvo VARCHAR(160) NULL COMMENT 'praga, doença ou planta daninha',
+  observacao VARCHAR(1000) NULL,
+  usuario_id INT NULL,
+  criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_atividade_uuid (uuid),
+  KEY idx_atividade_talhao (talhao_id, data_atividade),
+  CONSTRAINT fk_atividade_talhao FOREIGN KEY (talhao_id) REFERENCES talhoes(id) ON DELETE CASCADE,
+  CONSTRAINT fk_atividade_plantio FOREIGN KEY (plantio_id) REFERENCES plantios(id) ON DELETE SET NULL,
+  CONSTRAINT fk_atividade_usuario FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE atividade_produtos (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  atividade_id INT NOT NULL,
+  produto_id INT NULL COMMENT 'catálogo, quando o nome confere; senão só o texto',
+  nome VARCHAR(160) NOT NULL,
+  dose DECIMAL(10,3) NULL,
+  unidade VARCHAR(20) NULL,
+  ordem TINYINT NOT NULL DEFAULT 1,
+  CONSTRAINT fk_ativ_prod_atividade FOREIGN KEY (atividade_id) REFERENCES atividades_campo(id) ON DELETE CASCADE,
+  CONSTRAINT fk_ativ_prod_produto FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 -- ============================================================================
@@ -1610,6 +1646,18 @@ INSERT INTO plantios (talhao_id, cultura_id, safra_id, data_plantio, cultivar) V
 INSERT INTO plantios (talhao_id, cultura_id, safra_id, data_plantio, cultivar, encerrado, colhido_em, produtividade) VALUES
 (5,1,2,DATE_SUB(CURDATE(), INTERVAL 170 DAY),'M5947 IPRO',1,DATE_SUB(CURDATE(), INTERVAL 35 DAY),68.50);
 
+-- Atividades de campo de demonstração (v52): aplicações na soja do Talhão 1
+INSERT INTO atividades_campo (id, talhao_id, plantio_id, safra, tipo, data_atividade, area_ha, alvo, observacao, usuario_id) VALUES
+(1,1,1,NULL,'adubacao_base',DATE_SUB(CURDATE(), INTERVAL 50 DAY),120.00,NULL,NULL,5),
+(2,1,1,NULL,'herbicida',DATE_SUB(CURDATE(), INTERVAL 25 DAY),120.00,'Buva',NULL,5),
+(3,1,1,NULL,'fungicida',DATE_SUB(CURDATE(), INTERVAL 8 DAY),120.00,'Ferrugem asiática','Aplicado no início da manhã',5);
+INSERT INTO atividade_produtos (atividade_id, produto_id, nome, dose, unidade, ordem)
+SELECT 1, id, nome, 250, 'kg/ha', 1 FROM produtos WHERE id = 3;
+INSERT INTO atividade_produtos (atividade_id, produto_id, nome, dose, unidade, ordem)
+SELECT 2, id, nome, 2.5, 'kg/ha', 1 FROM produtos WHERE familia_id = 3 ORDER BY id LIMIT 1;
+INSERT INTO atividade_produtos (atividade_id, produto_id, nome, dose, unidade, ordem)
+SELECT 3, id, nome, 0.5, 'L/ha', 1 FROM produtos WHERE familia_id = 4 ORDER BY id LIMIT 1;
+
 -- Croquis de demonstração (Fase 6A): contornos dos talhões 1 e 2 da Fazenda
 -- São José (áreas calculadas pelo CroquiService a partir dos vértices)
 UPDATE talhoes SET contorno='[[-27.229,-52.033],[-27.2288,-52.021],[-27.2345,-52.0195],[-27.2388,-52.024],[-27.238,-52.0325]]', area_gps=124.55 WHERE id=1;
@@ -1755,8 +1803,8 @@ UPDATE propriedades p SET area_ha = (
   SELECT COALESCE(SUM(CASE WHEN i.area_gps IS NOT NULL AND i.area_gps > 0 THEN i.area_gps ELSE i.area_ha END), 0)
     FROM imoveis i WHERE i.propriedade_id = p.id)
  WHERE EXISTS (SELECT 1 FROM imoveis i2 WHERE i2.propriedade_id = p.id AND COALESCE(i2.area_gps, i2.area_ha) > 0);
-INSERT INTO configuracoes (chave, valor) VALUES ('schema_versao','51')
-  ON DUPLICATE KEY UPDATE valor = '51';
+INSERT INTO configuracoes (chave, valor) VALUES ('schema_versao','52')
+  ON DUPLICATE KEY UPDATE valor = '52';
 
 -- ============================================================================
 -- SEED — Mapa Territorial: 5 imóveis fictícios (Concórdia/SC), vínculos e talhões
