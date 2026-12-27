@@ -43,12 +43,14 @@ class MapaController
             $plantadas[(int) $l['cliente_id']] = $l['culturas'];
         }
         $planejadas = [];
+        $safraAtual = \App\Services\ComercialService::safraAtual();
         foreach (Database::todos(
             "SELECT ps.cliente_id, GROUP_CONCAT(DISTINCT cu.nome ORDER BY cu.nome SEPARATOR ', ') AS culturas
                FROM planos_safra ps
-               JOIN safras s ON s.id = ps.safra_id AND s.atual = 1
                JOIN culturas cu ON cu.id = ps.cultura_id
-              GROUP BY ps.cliente_id"
+              WHERE ps.safra_id = ?
+              GROUP BY ps.cliente_id",
+            [$safraAtual ? (int) $safraAtual['id'] : 0]
         ) as $l) {
             $planejadas[(int) $l['cliente_id']] = $l['culturas'];
         }

@@ -3,7 +3,7 @@
  * Percorre o fluxo essencial de ponta a ponta num navegador real:
  * login → priorização → base do CAR offline → nova visita (100%) → despesa KM →
  * evento de agenda → reclamação → escrita offline + sincronização → auditoria
- * (admin) → logout.
+ * (admin) → safra comercial atual → logout.
  *
  * Uso (requer Node + playwright-core e um Chromium):
  *   npm i playwright-core
@@ -169,6 +169,18 @@ async function login(p, email, senha) {
   await p.waitForLoadState('networkidle');
   const eventosAud = await p.$$eval('tbody tr', rs => rs.length).catch(() => 0);
   ok('auditoria (admin)', eventosAud > 0, `${eventosAud} eventos`);
+
+  // 8b. Safra comercial: a atual tem de conter a data de hoje (vira sozinha pelo
+  // calendário). As safras do seed vão de 01/09 a 31/08 e se chamam "AAAA/AA".
+  const agora = new Date();
+  const anoIni = agora.getUTCMonth() >= 8 ? agora.getUTCFullYear() : agora.getUTCFullYear() - 1;
+  const safraEsperada = `${anoIni}/${String(anoIni + 1).slice(2)}`;
+  const safraFicha = await p.evaluate(async () => {
+    const html = await (await fetch('index.php?r=clientes/ficha&id=1', { headers: { 'X-Requested-With': 'fetch' } })).text();
+    const m = html.match(/por família \(safra ([^)]*)\)/);
+    return m ? m[1] : null;
+  }).catch(() => null);
+  ok('safra comercial atual', safraFicha === safraEsperada, `ficha mostra ${safraFicha}, hoje é safra ${safraEsperada}`);
 
   // 9. Logout
   await p.goto(BASE + '/index.php?r=login/sair');
